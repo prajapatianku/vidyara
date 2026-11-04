@@ -65,8 +65,8 @@ class LibraryViewModel(
             Library(
                 id = activeBranch.id,
                 ownerId = mainLib.ownerId,
-                name = activeBranch.name,
-                phone = activeBranch.phone,
+                name = mainLib.name.ifBlank { activeBranch.name },
+                phone = activeBranch.phone.ifBlank { mainLib.phone },
                 email = mainLib.email,
                 address = activeBranch.address,
                 location = activeBranch.address,
@@ -148,6 +148,9 @@ class LibraryViewModel(
     // Dialog & Modal Triggers
     private val _selectedStudentForDetail = MutableStateFlow<Student?>(null)
     val selectedStudentForDetail = _selectedStudentForDetail.asStateFlow()
+
+    private val _studentToEdit = MutableStateFlow<Student?>(null)
+    val studentToEdit = _studentToEdit.asStateFlow()
 
     private val _selectedSeatForAction = MutableStateFlow<Seat?>(null)
     val selectedSeatForAction = _selectedSeatForAction.asStateFlow()
@@ -341,6 +344,7 @@ class LibraryViewModel(
     fun setFinanceSubTab(tab: Int) { _financeSubTab.value = tab }
 
     fun selectStudentForDetail(student: Student?) { _selectedStudentForDetail.value = student }
+    fun showEditStudentDialog(student: Student?) { _studentToEdit.value = student }
     fun selectSeatForAction(seat: Seat?) { _selectedSeatForAction.value = seat }
     fun showAddStudentDialog(show: Boolean) { _showAddStudentDialog.value = show }
     fun showCollectFeeDialog(student: Student?) { _showCollectFeeDialog.value = student }
@@ -784,6 +788,41 @@ class LibraryViewModel(
         ) != null
     }
 
+    fun updateStudentDetails(
+        studentId: String,
+        fullName: String,
+        mobile: String,
+        whatsapp: String,
+        email: String,
+        course: String,
+        assignedShift: String,
+        assignedSeat: String,
+        monthlyFee: Int,
+        feeDueDate: String,
+        gender: String,
+        address: String
+    ): Boolean {
+        val current = students.value.find { it.id == studentId } ?: return false
+        val updated = current.copy(
+            fullName = fullName.trim(),
+            mobile = mobile.trim(),
+            whatsapp = whatsapp.trim().ifBlank { mobile.trim() },
+            email = email.trim(),
+            course = course.trim(),
+            assignedShiftName = assignedShift.trim(),
+            assignedSeatNumber = assignedSeat.trim(),
+            monthlyFee = monthlyFee,
+            feeDueDate = feeDueDate.trim().ifBlank { current.feeDueDate },
+            gender = gender.trim(),
+            address = address.trim()
+        )
+        repository.updateStudent(updated)
+        _selectedStudentForDetail.value = updated
+        _studentToEdit.value = null
+        _uiToastMessage.value = "Student ${updated.fullName} details updated successfully!"
+        return true
+    }
+
     fun deleteStudent(studentId: String) {
         repository.deleteStudent(studentId)
         _selectedStudentForDetail.value = null
@@ -1214,13 +1253,15 @@ class LibraryViewModel(
     }
 
     fun generateStudentWelcomeWhatsAppText(student: Student, lib: Library): String {
+        val libDisplayName = repository.library.value.name.ifBlank { lib.name }.trim()
         val sb = StringBuilder()
-        sb.append("🎉 *WELCOME TO ${lib.name.uppercase()}*\n")
+        sb.append("🎉 *WELCOME TO ${libDisplayName.uppercase()}*\n")
         sb.append("_Powered by Vidyara Library Management_\n\n")
         sb.append("Dear *${student.fullName}*,\n")
-        sb.append("Your admission and workspace seat have been successfully confirmed! Here is your digital student pass:\n\n")
+        sb.append("Your admission and workspace seat have been successfully confirmed at *${libDisplayName}*! Here is your digital student pass:\n\n")
         sb.append("🪪 *STUDENT PASS DETAILS*\n")
         sb.append("• Student ID: *${student.studentCode}*\n")
+        sb.append("• Student Name: *${student.fullName}*\n")
         sb.append("• Course / Goal: ${student.course}\n")
         sb.append("• Shift: *${student.assignedShiftName}*\n")
         sb.append("• Assigned Seat: *${if (student.assignedSeatNumber.isNotBlank()) "Seat " + student.assignedSeatNumber else "Floating Seat"}*\n")
@@ -1230,14 +1271,19 @@ class LibraryViewModel(
         } else {
             sb.append("• Fee Status: ✅ Fully Paid\n")
         }
-        sb.append("\n📍 *Library Location:*\n")
-        sb.append("${lib.address}, ${lib.city}\n")
-        sb.append("🕒 *Operating Hours:* ${lib.openingTime} - ${lib.closingTime}\n")
-        sb.append("📞 *Helpdesk:* ${lib.phone}\n")
+        sb.append("\n📍 *Library Location & Address:*\n")
+        val addrList = listOf(lib.address, lib.city, lib.state).filter { it.isNotBlank() }
+        sb.append("${if (addrList.isNotEmpty()) addrList.joinToString(", ") else "Main Campus"}\n")
+        if (lib.openingTime.isNotBlank() && lib.closingTime.isNotBlank()) {
+            sb.append("🕒 *Operating Hours:* ${lib.openingTime} - ${lib.closingTime}\n")
+        }
+        if (lib.phone.isNotBlank()) {
+            sb.append("📞 *Helpdesk:* ${lib.phone}\n")
+        }
         if (lib.upiId.isNotBlank()) {
             sb.append("💳 *UPI ID for Fees:* ${lib.upiId}\n")
         }
-        sb.append("\nWe wish you great success in your study journey! 🚀")
+        sb.append("\nWe wish you great success in your study journey! 🚀📚")
         return sb.toString()
     }
 

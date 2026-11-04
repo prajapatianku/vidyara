@@ -526,7 +526,7 @@ class LibraryRepository(
         val primaryBranch = Branch(
             id = "branch_01",
             libraryId = libId,
-            name = location.ifBlank { "Primary" },
+            name = libraryName,
             code = "BR-01",
             address = address,
             phone = contactNumber.ifBlank { phone },
@@ -931,9 +931,46 @@ class LibraryRepository(
         return true
     }
 
-    fun updateStudent(student: Student) {
-        _students.value = _students.value.map { if (it.id == student.id) student else it }
-        addAuditLog("Student Updated", "Student", "Profile updated for ${student.fullName}")
+    fun updateStudent(updatedStudent: Student) {
+        val oldStudent = _students.value.find { it.id == updatedStudent.id }
+        if (oldStudent != null) {
+            val oldSeat = oldStudent.assignedSeatNumber.trim()
+            val newSeat = updatedStudent.assignedSeatNumber.trim()
+            val newShift = updatedStudent.assignedShiftName.trim()
+            val newName = updatedStudent.fullName.trim()
+
+            if (oldSeat != newSeat) {
+                if (oldSeat.isNotBlank()) {
+                    releaseSeatInternal(oldSeat)
+                }
+                if (newSeat.isNotBlank()) {
+                    assignSeatInternal(newSeat, updatedStudent.id, newName, newShift)
+                }
+            } else if (newSeat.isNotBlank()) {
+                // Seat stayed the same, but shift or name changed
+                _seats.value = _seats.value.map { seat ->
+                    if (seat.seatNumber == newSeat) {
+                        seat.copy(
+                            assignedStudentName = newName,
+                            assignedShiftName = newShift
+                        )
+                    } else seat
+                }
+            }
+
+            // Also update any attendance records or payments if studentName or shift changed
+            if (oldStudent.fullName != newName || oldStudent.assignedShiftName != newShift || oldSeat != newSeat) {
+                _attendance.value = _attendance.value.map { att ->
+                    if (att.studentId == updatedStudent.id) att.copy(studentName = newName, shiftName = newShift, seatNumber = newSeat) else att
+                }
+                _payments.value = _payments.value.map { pay ->
+                    if (pay.studentId == updatedStudent.id) pay.copy(studentName = newName, shiftName = newShift, seatNumber = newSeat) else pay
+                }
+            }
+        }
+
+        _students.value = _students.value.map { if (it.id == updatedStudent.id) updatedStudent else it }
+        addAuditLog("Student Updated", "Student", "Profile & shift updated for ${updatedStudent.fullName}")
         persistCurrentAccount()
     }
 

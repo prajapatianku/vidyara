@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { BookOpen, Users, LayoutGrid, QrCode, CreditCard, Settings, CheckCircle, RefreshCw, Plus, ArrowLeft, LogOut, Phone, Mail, Trash2, Send, MessageSquare, Check, X, Copy, ExternalLink, UserCheck, AlertCircle, Printer } from 'lucide-react';
+import { BookOpen, Users, LayoutGrid, QrCode, CreditCard, Settings, CheckCircle, RefreshCw, Plus, ArrowLeft, LogOut, Phone, Mail, Trash2, Send, MessageSquare, Check, X, Copy, ExternalLink, UserCheck, AlertCircle, Printer, Edit2 } from 'lucide-react';
 import { upsertLibraryAccount } from '../services/SupabaseService';
 
 interface OwnerPortalProps {
@@ -24,6 +24,14 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
   const [newStudentSeat, setNewStudentSeat] = useState('1');
   const [newStudentShift, setNewStudentShift] = useState('Full Day');
   const [newStudentFee, setNewStudentFee] = useState('1000');
+
+  // Edit Student Form State
+  const [editingStudent, setEditingStudent] = useState<any>(null);
+  const [editStudentName, setEditStudentName] = useState('');
+  const [editStudentPhone, setEditStudentPhone] = useState('');
+  const [editStudentSeat, setEditStudentSeat] = useState('');
+  const [editStudentShift, setEditStudentShift] = useState('Full Day');
+  const [editStudentFee, setEditStudentFee] = useState('1000');
 
   // Approval Modal State
   const [selectedRequest, setSelectedRequest] = useState<any>(null);
@@ -148,6 +156,43 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
       students: updatedStudents
     };
     setAccount(updatedAccount);
+    await upsertLibraryAccount(accTargetId, updatedAccount);
+  };
+
+  const handleStartEditStudent = (student: any) => {
+    setEditingStudent(student);
+    setEditStudentName(student.name || '');
+    setEditStudentPhone(student.phone || '');
+    setEditStudentSeat(student.seatNo?.toString() || '');
+    setEditStudentShift(student.shift || 'Full Day');
+    setEditStudentFee(student.feeAmount?.toString() || '1000');
+  };
+
+  const handleSaveEditStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStudent || !editStudentName.trim() || !editStudentPhone.trim()) return;
+
+    const updatedStudents = (account.students || []).map((s: any) => {
+      if (s.id === editingStudent.id) {
+        return {
+          ...s,
+          name: editStudentName.trim(),
+          phone: editStudentPhone.trim(),
+          seatNo: parseInt(editStudentSeat) || s.seatNo,
+          shift: editStudentShift,
+          feeAmount: parseInt(editStudentFee) || s.feeAmount
+        };
+      }
+      return s;
+    });
+
+    const updatedAccount = {
+      ...account,
+      students: updatedStudents
+    };
+
+    setAccount(updatedAccount);
+    setEditingStudent(null);
     await upsertLibraryAccount(accTargetId, updatedAccount);
   };
 
@@ -519,6 +564,12 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
                         <td style={{ padding: '16px 20px', fontWeight: 800, color: '#059669' }}>₹{student.feeAmount}</td>
                         <td style={{ padding: '16px 20px', display: 'flex', gap: '8px' }}>
                           <button
+                            onClick={() => handleStartEditStudent(student)}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', color: '#0F172A', fontWeight: 700, fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                          >
+                            <Edit2 size={14} /> Edit
+                          </button>
+                          <button
                             onClick={() => openWhatsAppReminder(student)}
                             style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #25D366', backgroundColor: '#DCFCE7', color: '#166534', fontWeight: 700, fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
                           >
@@ -760,6 +811,94 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
                 <button type="button" onClick={() => setShowAddStudentModal(false)} style={{ padding: '10px 16px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', cursor: 'pointer' }}>Cancel</button>
                 <button type="submit" style={{ padding: '10px 20px', borderRadius: '8px', border: 'none', backgroundColor: '#6750A4', color: '#FFFFFF', fontWeight: 800, cursor: 'pointer' }}>Save Student</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT STUDENT MODAL */}
+      {editingStudent && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200 }}>
+          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '20px', padding: '32px', width: '100%', maxWidth: '440px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <h3 style={{ fontSize: '20px', fontWeight: 900, margin: 0 }}>Edit Student & Shift</h3>
+              <button
+                type="button"
+                onClick={() => setEditingStudent(null)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748B' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditStudent} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Student Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editStudentName}
+                  onChange={(e) => setEditStudentName(e.target.value)}
+                  style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Mobile Phone</label>
+                <input
+                  type="tel"
+                  required
+                  value={editStudentPhone}
+                  onChange={(e) => setEditStudentPhone(e.target.value)}
+                  style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Seat Number</label>
+                  <input
+                    type="number"
+                    value={editStudentSeat}
+                    onChange={(e) => setEditStudentSeat(e.target.value)}
+                    style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Preferred Shift</label>
+                  <select
+                    value={editStudentShift}
+                    onChange={(e) => setEditStudentShift(e.target.value)}
+                    style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}
+                  >
+                    <option>Full Day</option>
+                    <option>Morning</option>
+                    <option>Afternoon</option>
+                    <option>Evening</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Monthly Fee (₹)</label>
+                <input
+                  type="number"
+                  value={editStudentFee}
+                  onChange={(e) => setEditStudentFee(e.target.value)}
+                  style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
+                <button
+                  type="button"
+                  onClick={() => setEditingStudent(null)}
+                  style={{ padding: '10px 16px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  style={{ padding: '10px 20px', borderRadius: '8px', border: 'none', backgroundColor: '#6750A4', color: '#FFFFFF', fontWeight: 800, cursor: 'pointer' }}
+                >
+                  Save Changes
+                </button>
               </div>
             </form>
           </div>

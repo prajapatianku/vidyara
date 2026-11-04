@@ -277,10 +277,12 @@ fun DashboardScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "Welcome, ${owner.fullName.split(" ").firstOrNull() ?: "Owner"}",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0A1931)
+                                text = library.name.ifBlank { "My Library" },
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFF0A1931),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Row(
@@ -297,8 +299,9 @@ fun DashboardScreen(
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
+                                val branchLoc = listOf(library.address, library.city).filter { it.isNotBlank() }.joinToString(", ").ifBlank { activeBranch?.name ?: "Main Campus" }
                                 Text(
-                                    text = activeBranch?.name ?: library.name,
+                                    text = branchLoc,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = Color(0xFF4B5563),

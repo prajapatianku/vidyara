@@ -331,6 +331,7 @@ fun StudentsScreen(
                         StudentCard(
                             student = student,
                             onClick = { viewModel.selectStudentForDetail(student) },
+                            onEdit = { viewModel.showEditStudentDialog(student) },
                             onCollectFee = { viewModel.showCollectFeeDialog(student) },
                             onWhatsAppReminder = { viewModel.sendStudentWhatsAppReminder(context, student) },
                             onReleaseSeat = { viewModel.releaseStudentSeat(student.id) },
@@ -375,6 +376,7 @@ fun StudentsScreen(
 fun StudentCard(
     student: Student,
     onClick: () -> Unit,
+    onEdit: () -> Unit,
     onCollectFee: () -> Unit,
     onWhatsAppReminder: () -> Unit,
     onReleaseSeat: () -> Unit,
@@ -448,7 +450,21 @@ fun StudentCard(
                     }
                 }
 
-                StatusBadge(status = if (student.dueAmount > 0) "Has Due" else "Active")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusBadge(status = if (student.dueAmount > 0) "Has Due" else "Active")
+                    Spacer(modifier = Modifier.width(6.dp))
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit Student Details",
+                            tint = OrangePrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
 
             // Expiring Soon / Grace Period Banner
@@ -1134,8 +1150,16 @@ fun StudentDetailDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(text = "Student Profile", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = onDismiss) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = {
+                            onDismiss()
+                            viewModel.showEditStudentDialog(student)
+                        }) {
+                            Icon(imageVector = Icons.Default.Edit, contentDescription = "Edit Student", tint = OrangePrimary)
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                        }
                     }
                 }
 
@@ -1305,11 +1329,24 @@ fun StudentDetailDialog(
                         Text("Collect Fee")
                     }
 
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            viewModel.showEditStudentDialog(student)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = OrangePrimary)
+                    ) {
+                        Icon(imageVector = Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Edit Details")
+                    }
+
                     OutlinedButton(
                         onClick = {
                             viewModel.deleteStudent(student.id)
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(0.9f),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed)
                     ) {
                         Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1460,3 +1497,374 @@ fun SeatSelectionDialog(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditStudentDialog(
+    student: Student,
+    viewModel: LibraryViewModel,
+    onDismiss: () -> Unit
+) {
+    val shifts by viewModel.shifts.collectAsState()
+    val seats by viewModel.seats.collectAsState()
+    val isHindi by viewModel.isHindi.collectAsState()
+
+    var fullName by remember { mutableStateOf(student.fullName) }
+    var mobile by remember { mutableStateOf(student.mobile) }
+    var whatsapp by remember { mutableStateOf(student.whatsapp.ifBlank { student.mobile }) }
+    var email by remember { mutableStateOf(student.email) }
+    var course by remember { mutableStateOf(student.course) }
+    var selectedShift by remember { mutableStateOf(student.assignedShiftName) }
+    var selectedSeat by remember { mutableStateOf(student.assignedSeatNumber) }
+    var monthlyFee by remember { mutableStateOf(student.monthlyFee.toString()) }
+    var feeDueDate by remember { mutableStateOf(student.feeDueDate) }
+    var gender by remember { mutableStateOf(student.gender.ifBlank { "Male" }) }
+    var address by remember { mutableStateOf(student.address) }
+
+    var showSeatSelectionDialog by remember { mutableStateOf(false) }
+
+    val availableSeats = remember(seats, student.assignedSeatNumber) {
+        seats.filter { it.status == com.example.data.model.SeatStatus.AVAILABLE || it.seatNumber == student.assignedSeatNumber }
+            .sortedBy { it.seatNumber.toIntOrNull() ?: Int.MAX_VALUE }
+    }
+
+    if (showSeatSelectionDialog) {
+        SeatSelectionDialog(
+            availableSeats = availableSeats,
+            onSeatSelected = { seatNo ->
+                selectedSeat = seatNo
+            },
+            onDismiss = { showSeatSelectionDialog = false }
+        )
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.90f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(20.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Edit Student Details",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = WarmTextDark
+                        )
+                        Text(
+                            text = "${student.studentCode} • Joined ${student.joiningDate}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WarmTextMuted
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Full Name
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = it },
+                    label = { Text("Full Name *") },
+                    placeholder = { Text("Student's full name") },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = OrangePrimary)
+                    },
+                    textStyle = AppInputTextStyle,
+                    colors = appOutlinedTextFieldColors(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Mobile & WhatsApp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = mobile,
+                        onValueChange = { if (it.length <= 10) mobile = it.filter { char -> char.isDigit() } },
+                        label = { Text("Mobile *") },
+                        placeholder = { Text("10 digits") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Phone, contentDescription = null, tint = OrangePrimary)
+                        },
+                        textStyle = AppInputTextStyle,
+                        colors = appOutlinedTextFieldColors(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    OutlinedTextField(
+                        value = whatsapp,
+                        onValueChange = { if (it.length <= 10) whatsapp = it.filter { char -> char.isDigit() } },
+                        label = { Text("WhatsApp") },
+                        placeholder = { Text("10 digits") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Chat, contentDescription = null, tint = Color(0xFF128C7E))
+                        },
+                        textStyle = AppInputTextStyle,
+                        colors = appOutlinedTextFieldColors(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Email & Course
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email (Optional)") },
+                    placeholder = { Text("student@gmail.com") },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Default.Email, contentDescription = null, tint = OrangePrimary)
+                    },
+                    textStyle = AppInputTextStyle,
+                    colors = appOutlinedTextFieldColors(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = course,
+                    onValueChange = { course = it },
+                    label = { Text("Target Exam / Course") },
+                    placeholder = { Text("e.g. UPSC, NEET, SSC, CA") },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Default.School, contentDescription = null, tint = OrangePrimary)
+                    },
+                    textStyle = AppInputTextStyle,
+                    colors = appOutlinedTextFieldColors(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Shift Selection (Change shift if students prefer)
+                Text(
+                    text = "Preferred Shift *",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WarmTextDark
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                val shiftList = remember(shifts) {
+                    val names = shifts.map { it.name }.toMutableList()
+                    if ("Full Day" !in names) names.add("Full Day")
+                    if ("Morning" !in names) names.add("Morning")
+                    if ("Afternoon" !in names) names.add("Afternoon")
+                    if ("Evening" !in names) names.add("Evening")
+                    names.distinct()
+                }
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(shiftList) { shiftName ->
+                        FilterChip(
+                            selected = selectedShift.equals(shiftName, ignoreCase = true),
+                            onClick = { selectedShift = shiftName },
+                            label = { Text(shiftName, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = OrangePrimaryContainer,
+                                selectedLabelColor = OrangePrimary
+                            )
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Seat Selection & Management
+                Text(
+                    text = "Assigned Seat",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WarmTextDark
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFF1F5F9),
+                        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (selectedSeat.isNotBlank()) "Seat #$selectedSeat" else "Floating / No Fixed Seat",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selectedSeat.isNotBlank()) NavyPrimary else WarmTextMuted,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        )
+                    }
+
+                    Button(
+                        onClick = { showSeatSelectionDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary)
+                    ) {
+                        Icon(imageVector = Icons.Default.Chair, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Pick Seat", fontSize = 12.sp)
+                    }
+
+                    if (selectedSeat.isNotBlank()) {
+                        IconButton(onClick = { selectedSeat = "" }) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Clear Seat", tint = DangerRed)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Monthly Fee & Fee Due Date
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = monthlyFee,
+                        onValueChange = { input -> monthlyFee = input.filter { it.isDigit() } },
+                        label = { Text("Monthly Fee (₹) *") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Payments, contentDescription = null, tint = OrangePrimary)
+                        },
+                        textStyle = AppInputTextStyle,
+                        colors = appOutlinedTextFieldColors(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    OutlinedTextField(
+                        value = feeDueDate,
+                        onValueChange = { feeDueDate = it },
+                        label = { Text("Next Fee Due Date *") },
+                        placeholder = { Text("YYYY-MM-DD") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Event, contentDescription = null, tint = OrangePrimary)
+                        },
+                        textStyle = AppInputTextStyle,
+                        colors = appOutlinedTextFieldColors(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Gender
+                Text(
+                    text = "Gender",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WarmTextDark
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Male", "Female", "Other").forEach { g ->
+                        FilterChip(
+                            selected = gender.equals(g, ignoreCase = true),
+                            onClick = { gender = g },
+                            label = { Text(g, fontSize = 12.sp) },
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Address
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("Residential Address") },
+                    placeholder = { Text("Home / hostel address...") },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Default.Home, contentDescription = null, tint = OrangePrimary)
+                    },
+                    textStyle = AppInputTextStyle,
+                    colors = appOutlinedTextFieldColors(),
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Action Buttons: Cancel and Save
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFFCBD5E1))
+                    ) {
+                        Text("Cancel", color = WarmTextDark, fontWeight = FontWeight.Bold)
+                    }
+
+                    Button(
+                        onClick = {
+                            val feeInt = monthlyFee.toIntOrNull() ?: student.monthlyFee
+                            viewModel.updateStudentDetails(
+                                studentId = student.id,
+                                fullName = fullName,
+                                mobile = mobile,
+                                whatsapp = whatsapp,
+                                email = email,
+                                course = course,
+                                assignedShift = selectedShift,
+                                assignedSeat = selectedSeat,
+                                monthlyFee = feeInt,
+                                feeDueDate = feeDueDate,
+                                gender = gender,
+                                address = address
+                            )
+                        },
+                        modifier = Modifier.weight(1.5f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = OrangePrimary),
+                        enabled = fullName.isNotBlank() && mobile.length == 10
+                    ) {
+                        Icon(imageVector = Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save Changes", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+

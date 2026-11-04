@@ -236,6 +236,7 @@ fun MainApp(
     // Global Modal States
     val showAddStudentDialog by viewModel.showAddStudentDialog.collectAsState()
     val selectedStudentForDetail by viewModel.selectedStudentForDetail.collectAsState()
+    val studentToEdit by viewModel.studentToEdit.collectAsState()
     val showCollectFeeDialog by viewModel.showCollectFeeDialog.collectAsState()
     val showAddExpenseDialog by viewModel.showAddExpenseDialog.collectAsState()
     val activeReceipt by viewModel.activeReceipt.collectAsState()
@@ -481,6 +482,14 @@ fun MainApp(
             student = student,
             viewModel = viewModel,
             onDismiss = { viewModel.selectStudentForDetail(null) }
+        )
+    }
+
+    studentToEdit?.let { student ->
+        EditStudentDialog(
+            student = student,
+            viewModel = viewModel,
+            onDismiss = { viewModel.showEditStudentDialog(null) }
         )
     }
 
