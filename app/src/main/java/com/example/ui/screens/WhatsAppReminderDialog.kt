@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,12 +48,25 @@ fun WhatsAppReminderDialog(
     val saasPlan by viewModel.saasSubscription.collectAsState()
 
     val isFeatureUnlocked = viewModel.hasFeature("whatsapp_fee_reminders")
-    val dueStudents = remember(students) { students.filter { it.dueAmount > 0 } }
-    val totalPendingDues = remember(dueStudents) { dueStudents.sumOf { it.dueAmount } }
+    val reminderDaysBefore by viewModel.reminderDaysBefore.collectAsState()
+    val remindedStudentIds by viewModel.remindedStudentIds.collectAsState()
+    var showAllStudentsMode by remember { mutableStateOf(false) }
 
-    var selectedTab by remember { mutableStateOf(0) } // 0 = Due Students & Alerts, 1 = Message Preview & Settings
-    var activeStudentForPreview by remember {
-        mutableStateOf(preselectedStudent ?: dueStudents.firstOrNull() ?: students.firstOrNull())
+    val reminderStudents = remember(students, reminderDaysBefore, showAllStudentsMode) {
+        if (showAllStudentsMode) {
+            students
+        } else {
+            students.filter { viewModel.isStudentDueOrUpcoming(it, reminderDaysBefore) }
+                .sortedBy { viewModel.getStudentDaysUntilDue(it) }
+        }
+    }
+    val totalPendingDues = remember(reminderStudents) {
+        reminderStudents.sumOf { if (it.dueAmount > 0) it.dueAmount else it.monthlyFee }
+    }
+
+    var selectedTab by remember { mutableStateOf(0) } // 0 = Due & 7-Day Reminders, 1 = Message Preview
+    var activeStudentForPreview by remember(preselectedStudent, reminderStudents) {
+        mutableStateOf(preselectedStudent ?: reminderStudents.firstOrNull() ?: students.firstOrNull())
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -92,13 +106,17 @@ fun WhatsAppReminderDialog(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "WhatsApp Fee Alerts",
+                                text = "Fee Reminders",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = WarmTextDark
                             )
                             Text(
-                                text = "Automated Fee Due Notifications",
+                                text = if (reminderDaysBefore > 0) {
+                                    "Reminding ${reminderDaysBefore} days before due date & overdue"
+                                } else {
+                                    "Due today & overdue fee reminders"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = WarmTextMuted
                             )
@@ -177,7 +195,71 @@ fun WhatsAppReminderDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Remind Before Option Selector ("7 Days Before" Option + Custom Lead Times)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Reminder Schedule Option (Days Before Due Date):",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WarmTextDark
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val leadOptions = listOf(
+                        7 to "7 Days Before",
+                        5 to "5 Days Before",
+                        3 to "3 Days Before",
+                        0 to "Due / Overdue"
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(leadOptions) { (daysVal, labelText) ->
+                            val selected = !showAllStudentsMode && reminderDaysBefore == daysVal
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    showAllStudentsMode = false
+                                    viewModel.setReminderDaysBefore(daysVal)
+                                },
+                                label = {
+                                    Text(
+                                        text = if (daysVal == 7) "$labelText ★" else labelText,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = WhatsAppBgLight,
+                                    selectedLabelColor = WhatsAppDarkGreen
+                                )
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = showAllStudentsMode,
+                                onClick = { showAllStudentsMode = true },
+                                label = {
+                                    Text(
+                                        text = "All Students (${students.size})",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (showAllStudentsMode) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = OrangePrimaryContainer,
+                                    selectedLabelColor = OrangePrimaryDark
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // Navigation Subtabs
                 TabRow(
@@ -191,7 +273,7 @@ fun WhatsAppReminderDialog(
                         onClick = { selectedTab = 0 },
                         text = {
                             Text(
-                                text = "Due Alerts (${dueStudents.size})",
+                                text = "Students (${reminderStudents.size})",
                                 fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 12.sp
                             )
@@ -213,7 +295,7 @@ fun WhatsAppReminderDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (selectedTab == 0) {
-                    // TAB 0: Owner Alert & Due Student Reminders
+                    // TAB 0: Owner Alert & Student Fee Reminders
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -243,7 +325,7 @@ fun WhatsAppReminderDialog(
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
-                                                    text = "Owner Daily Due Digest",
+                                                    text = "Owner Due & ${reminderDaysBefore}-Day Digest",
                                                     fontWeight = FontWeight.Bold,
                                                     style = MaterialTheme.typography.titleSmall,
                                                     color = WarmTextDark
@@ -251,7 +333,7 @@ fun WhatsAppReminderDialog(
                                             }
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(
-                                                text = "${dueStudents.size} students have fee dues today (Total: ₹$totalPendingDues)",
+                                                text = "${reminderStudents.size} student(s) in list (Total: ₹$totalPendingDues)",
                                                 fontSize = 11.sp,
                                                 color = WarmTextMuted
                                             )
@@ -280,7 +362,7 @@ fun WhatsAppReminderDialog(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = if (isFeatureUnlocked) "Notify Owner on WhatsApp Now" else "Unlock Owner WhatsApp Alerts (2nd/3rd Plan)",
+                                            text = if (isFeatureUnlocked) "Send Due Digest to Owner WhatsApp" else "Unlock Owner WhatsApp Alerts (2nd/3rd Plan)",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -289,7 +371,7 @@ fun WhatsAppReminderDialog(
                             }
                         }
 
-                        // Due Students Header
+                        // Students List Header
                         item {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -297,13 +379,13 @@ fun WhatsAppReminderDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Pending Student Fee Dues",
+                                    text = if (showAllStudentsMode) "All Enrolled Students" else "Due & Upcoming (Next $reminderDaysBefore Days)",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = WarmTextDark
                                 )
                                 Text(
-                                    text = "Total Pending: ₹$totalPendingDues",
+                                    text = "Total: ₹$totalPendingDues",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                     color = DangerRed
@@ -311,7 +393,7 @@ fun WhatsAppReminderDialog(
                             }
                         }
 
-                        if (dueStudents.isEmpty()) {
+                        if (reminderStudents.isEmpty()) {
                             item {
                                 Box(
                                     modifier = Modifier
@@ -328,12 +410,13 @@ fun WhatsAppReminderDialog(
                                         )
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Text(
-                                            text = "All fees are up to date!",
+                                            text = "No fees due in the next $reminderDaysBefore days!",
                                             fontWeight = FontWeight.Bold,
                                             color = WarmTextDark
                                         )
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = "No pending student dues at this time.",
+                                            text = "Tap 'All Students' above if you want to remind someone manually.",
                                             fontSize = 12.sp,
                                             color = WarmTextMuted
                                         )
@@ -341,7 +424,23 @@ fun WhatsAppReminderDialog(
                                 }
                             }
                         } else {
-                            items(dueStudents) { student ->
+                            items(reminderStudents) { student ->
+                                val daysLeft = viewModel.getStudentDaysUntilDue(student)
+                                val effectiveFee = if (student.dueAmount > 0) student.dueAmount else student.monthlyFee
+                                val isReminded = remindedStudentIds.contains(student.id)
+                                val badgeText = when {
+                                    daysLeft == 0 -> "Due Today"
+                                    daysLeft in 1..30 -> "Due in ${daysLeft}d"
+                                    daysLeft < 0 && daysLeft > -365 -> "${-daysLeft}d Overdue"
+                                    student.dueAmount > 0 -> "Pending"
+                                    else -> "Active"
+                                }
+                                val badgeColor = when {
+                                    daysLeft <= 0 || student.dueAmount > 0 -> DangerRed
+                                    daysLeft <= 7 -> Color(0xFFD97706)
+                                    else -> WhatsAppDarkGreen
+                                }
+
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(14.dp),
@@ -368,7 +467,7 @@ fun WhatsAppReminderDialog(
                                                     color = WarmTextMuted
                                                 )
                                                 Text(
-                                                    text = "Due Date: ${student.feeDueDate} • Monthly: ₹${student.monthlyFee}",
+                                                    text = "Due Date: ${student.feeDueDate.ifBlank { "Not set" }} • Monthly: ₹${student.monthlyFee}",
                                                     fontSize = 11.sp,
                                                     color = WarmTextDark,
                                                     fontWeight = FontWeight.Medium
@@ -377,16 +476,16 @@ fun WhatsAppReminderDialog(
 
                                             Column(horizontalAlignment = Alignment.End) {
                                                 Text(
-                                                    text = "₹${student.dueAmount}",
+                                                    text = "₹$effectiveFee",
                                                     fontWeight = FontWeight.ExtraBold,
                                                     style = MaterialTheme.typography.titleMedium,
-                                                    color = DangerRed
+                                                    color = badgeColor
                                                 )
                                                 Text(
-                                                    text = "Pending",
+                                                    text = badgeText,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = DangerRed
+                                                    color = badgeColor
                                                 )
                                             }
                                         }
@@ -432,12 +531,16 @@ fun WhatsAppReminderDialog(
                                                 colors = ButtonDefaults.buttonColors(containerColor = WhatsAppDarkGreen)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Chat,
+                                                    imageVector = if (isReminded) Icons.Default.CheckCircle else Icons.Default.NotificationsActive,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                                 Spacer(modifier = Modifier.width(4.dp))
-                                                Text("WhatsApp Student", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    text = if (isReminded) "Reminded ✓" else "Remind Student",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             }
                                         }
                                     }
@@ -447,95 +550,108 @@ fun WhatsAppReminderDialog(
                     }
                 } else {
                     // TAB 1: Live Message Preview
-                    val targetStudent = activeStudentForPreview ?: dueStudents.firstOrNull() ?: students.first()
-                    val studentReminderText = viewModel.generateStudentWhatsAppReminderText(targetStudent, library)
-                    val ownerDigestText = viewModel.generateOwnerWhatsAppDueAlertText(dueStudents, library, owner)
-
-                    var previewType by remember { mutableStateOf(0) } // 0 = Student Message, 1 = Owner Alert
-
-                    Column(
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    val targetStudent = activeStudentForPreview ?: reminderStudents.firstOrNull() ?: students.firstOrNull()
+                    if (targetStudent == null) {
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            FilterChip(
-                                selected = previewType == 0,
-                                onClick = { previewType = 0 },
-                                label = { Text("Student Reminder Preview", fontSize = 11.sp) }
-                            )
-                            FilterChip(
-                                selected = previewType == 1,
-                                onClick = { previewType = 1 },
-                                label = { Text("Owner Digest Preview", fontSize = 11.sp) }
+                            Text(
+                                text = "Add a student first to preview WhatsApp fee reminders.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = WarmTextMuted
                             )
                         }
+                    } else {
+                        val studentReminderText = viewModel.generateStudentWhatsAppReminderText(targetStudent, library)
+                        val ownerDigestText = viewModel.generateOwnerWhatsAppDueAlertText(reminderStudents, library, owner)
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        var previewType by remember { mutableStateOf(0) } // 0 = Student Message, 1 = Owner Alert
 
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFFECE5DD)),
-                            border = BorderStroke(1.dp, Color(0xFFD1D7DB))
+                        Column(
+                            modifier = Modifier.weight(1f)
                         ) {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(14.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                item {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = PureWhite,
-                                        shadowElevation = 1.dp,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(modifier = Modifier.padding(12.dp)) {
-                                            Text(
-                                                text = if (previewType == 0) studentReminderText else ownerDigestText,
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 12.sp,
-                                                    lineHeight = 18.sp
-                                                ),
-                                                color = WarmTextDark
-                                            )
+                                FilterChip(
+                                    selected = previewType == 0,
+                                    onClick = { previewType = 0 },
+                                    label = { Text("Student Reminder Preview", fontSize = 11.sp) }
+                                )
+                                FilterChip(
+                                    selected = previewType == 1,
+                                    onClick = { previewType = 1 },
+                                    label = { Text("Owner Digest Preview", fontSize = 11.sp) }
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFECE5DD)),
+                                border = BorderStroke(1.dp, Color(0xFFD1D7DB))
+                            ) {
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(14.dp)
+                                ) {
+                                    item {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = PureWhite,
+                                            shadowElevation = 1.dp,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(12.dp)) {
+                                                Text(
+                                                    text = if (previewType == 0) studentReminderText else ownerDigestText,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 18.sp
+                                                    ),
+                                                    color = WarmTextDark
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                        Button(
-                            onClick = {
-                                if (!isFeatureUnlocked) {
-                                    onDismiss()
-                                    viewModel.requestUpgrade("whatsapp_fee_reminders")
-                                } else {
-                                    if (previewType == 0) {
-                                        viewModel.sendStudentWhatsAppReminder(context, targetStudent)
+                            Button(
+                                onClick = {
+                                    if (!isFeatureUnlocked) {
+                                        onDismiss()
+                                        viewModel.requestUpgrade("whatsapp_fee_reminders")
                                     } else {
-                                        viewModel.sendOwnerWhatsAppAlert(context)
+                                        if (previewType == 0) {
+                                            viewModel.sendStudentWhatsAppReminder(context, targetStudent)
+                                        } else {
+                                            viewModel.sendOwnerWhatsAppAlert(context)
+                                        }
                                     }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = WhatsAppDarkGreen)
-                        ) {
-                            Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (previewType == 0) "Send to ${targetStudent.fullName} on WhatsApp" else "Send Due Digest to Owner WhatsApp",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = WhatsAppDarkGreen)
+                            ) {
+                                Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (previewType == 0) "Send Reminder to ${targetStudent.fullName}" else "Send Due Digest to Owner WhatsApp",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
                         }
                     }
                 }

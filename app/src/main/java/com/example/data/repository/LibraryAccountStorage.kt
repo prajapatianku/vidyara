@@ -254,6 +254,7 @@ class LibraryAccountStorage(private val context: Context? = null) {
             put("closingTime", l.closingTime)
             put("registrationToken", l.registrationToken)
             put("upiId", l.upiId)
+            put("reminderDaysBefore", l.reminderDaysBefore)
         }
     }
 
@@ -558,7 +559,8 @@ class LibraryAccountStorage(private val context: Context? = null) {
             openingTime = l.optString("openingTime", "06:00 AM"),
             closingTime = l.optString("closingTime", "11:00 PM"),
             registrationToken = l.optString("registrationToken", "reg_token_01"),
-            upiId = l.optString("upiId", "library@upi")
+            upiId = l.optString("upiId", "library@upi"),
+            reminderDaysBefore = l.optInt("reminderDaysBefore", 7)
         )
     }
 

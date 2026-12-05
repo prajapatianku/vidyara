@@ -1124,8 +1124,40 @@ class LibraryRepository(
         _payments.value = listOf(payment) + _payments.value
 
         val updatedDue = (student.dueAmount - amount).coerceAtLeast(0)
+        val nextDueDate = if (updatedDue == 0) {
+            try {
+                val parsedDue = if (student.feeDueDate.isNotBlank()) dateFormat.parse(student.feeDueDate) else null
+                val today = dateFormat.parse(dateFormat.format(Date())) ?: Date()
+                val cal = Calendar.getInstance()
+                if (parsedDue != null) {
+                    val daysDiff = ((parsedDue.time - today.time) / (1000 * 60 * 60 * 24)).toInt()
+                    // Advance cycle by 28 days if collecting for today/overdue/upcoming renewal
+                    if (daysDiff <= 14) {
+                        cal.time = if (daysDiff < -28) today else parsedDue
+                        cal.add(Calendar.DAY_OF_YEAR, 28)
+                        dateFormat.format(cal.time)
+                    } else {
+                        student.feeDueDate
+                    }
+                } else {
+                    cal.time = today
+                    cal.add(Calendar.DAY_OF_YEAR, 28)
+                    dateFormat.format(cal.time)
+                }
+            } catch (e: Exception) {
+                student.feeDueDate
+            }
+        } else {
+            student.feeDueDate
+        }
         _students.value = _students.value.map {
-            if (it.id == studentId) it.copy(dueAmount = updatedDue) else it
+            if (it.id == studentId) {
+                it.copy(
+                    dueAmount = updatedDue,
+                    feeDueDate = nextDueDate,
+                    status = if (updatedDue == 0) StudentStatus.ACTIVE else it.status
+                )
+            } else it
         }
 
         addAuditLog("Fee Collected", "Payment", "₹$amount collected from ${student.fullName} ($receiptNumber via $paymentMethod)")
@@ -1363,6 +1395,13 @@ class LibraryRepository(
             } else br
         }
         addAuditLog("Profile Updated", "Library", "Library profile configurations updated")
+        persistCurrentAccount()
+    }
+
+    fun updateReminderDaysBefore(days: Int) {
+        val clamped = days.coerceIn(0, 30)
+        _library.value = _library.value.copy(reminderDaysBefore = clamped)
+        addAuditLog("Reminder Settings", "Settings", "Fee reminder lead time set to $clamped day(s) before due date")
         persistCurrentAccount()
     }
 

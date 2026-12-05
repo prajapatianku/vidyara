@@ -90,7 +90,8 @@ data class Library(
     val openingTime: String = "06:00 AM",
     val closingTime: String = "11:00 PM",
     val registrationToken: String = "reg_sp_2026_x89",
-    val upiId: String = "saraswati.lib@okhdfcbank"
+    val upiId: String = "saraswati.lib@okhdfcbank",
+    val reminderDaysBefore: Int = 7
 )
 
 data class Branch(

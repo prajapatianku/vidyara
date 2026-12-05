@@ -77,7 +77,8 @@ class LibraryViewModel(
                 openingTime = activeBranch.openingTime,
                 closingTime = activeBranch.closingTime,
                 upiId = activeBranch.upiId,
-                registrationToken = mainLib.registrationToken
+                registrationToken = mainLib.registrationToken,
+                reminderDaysBefore = mainLib.reminderDaysBefore
             )
         } else {
             mainLib
@@ -185,6 +186,23 @@ class LibraryViewModel(
     private val _selectedStudentForWhatsAppReminder = MutableStateFlow<Student?>(null)
     val selectedStudentForWhatsAppReminder = _selectedStudentForWhatsAppReminder.asStateFlow()
 
+    private val _remindedStudentIds = MutableStateFlow<Set<String>>(emptySet())
+    val remindedStudentIds = _remindedStudentIds.asStateFlow()
+
+    val reminderDaysBefore: StateFlow<Int> = repository.library
+        .map { it.reminderDaysBefore }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 7)
+
+    fun setReminderDaysBefore(days: Int) {
+        repository.updateReminderDaysBefore(days)
+        val msg = if (days == 0) {
+            "Reminder alert set to Due Today / Overdue only"
+        } else {
+            "Fee reminders active $days days before due date!"
+        }
+        _uiToastMessage.value = msg
+    }
+
     private val _uiToastMessage = MutableStateFlow<String?>(null)
     val uiToastMessage = _uiToastMessage.asStateFlow()
 
@@ -207,7 +225,8 @@ class LibraryViewModel(
         val totalExp = expList.sumOf { it.amount }
         val netRev = monthCol - totalExp
         val pendingDues = stuList.sumOf { it.dueAmount }
-        val expiring = stuList.count { it.dueAmount > 0 || it.status == StudentStatus.EXPIRED }
+        val leadDays = repository.library.value.reminderDaysBefore
+        val expiring = stuList.count { isStudentDueOrUpcoming(it, leadDays) }
         val pendingReqs = reqList.count { it.status == "pending" }
 
         DashboardMetrics(
@@ -253,15 +272,21 @@ class LibraryViewModel(
         return days in -2..-1 && student.dueAmount > 0
     }
 
-    fun isStudentExpiringSoon(student: Student): Boolean {
+    fun isStudentExpiringSoon(student: Student, leadDays: Int = reminderDaysBefore.value): Boolean {
         val days = getStudentDaysUntilDue(student)
-        return days in 0..3 && student.dueAmount > 0
+        return days in 0..leadDays
+    }
+
+    fun isStudentDueOrUpcoming(student: Student, leadDays: Int = reminderDaysBefore.value): Boolean {
+        val days = getStudentDaysUntilDue(student)
+        return student.dueAmount > 0 || student.status == StudentStatus.EXPIRED || days <= leadDays
     }
 
     // Filtered Students List
     val filteredStudents: StateFlow<List<Student>> = combine(
-        students, studentSearchQuery, studentShiftFilter, studentStatusFilter
-    ) { list, query, shift, status ->
+        combine(students, studentSearchQuery) { s, q -> Pair(s, q) },
+        combine(studentShiftFilter, studentStatusFilter, reminderDaysBefore) { sh, st, r -> Triple(sh, st, r) }
+    ) { (list, query), (shift, status, leadDays) ->
         list.filter { student ->
             val matchesQuery = query.isBlank() ||
                 student.fullName.contains(query, ignoreCase = true) ||
@@ -274,9 +299,9 @@ class LibraryViewModel(
                 "Active" -> student.status == StudentStatus.ACTIVE
                 "Has Due" -> student.dueAmount > 0
                 "Expired" -> student.status == StudentStatus.EXPIRED || getStudentDaysUntilDue(student) < -2
-                "Expiring in 3 Days" -> {
+                "Due in 7 Days", "Expiring in 7 Days", "Expiring in 3 Days" -> {
                     val days = getStudentDaysUntilDue(student)
-                    days in -2..3 && (student.dueAmount > 0 || student.status == StudentStatus.EXPIRED)
+                    days <= leadDays || student.dueAmount > 0 || student.status == StudentStatus.EXPIRED
                 }
                 else -> true
             }
@@ -1131,61 +1156,98 @@ class LibraryViewModel(
     // ==========================================
 
     fun generateOwnerWhatsAppDueAlertText(dueStudents: List<Student>, lib: Library, own: OwnerProfile): String {
-        val totalDue = dueStudents.sumOf { it.dueAmount }
+        val totalDue = dueStudents.sumOf { if (it.dueAmount > 0) it.dueAmount else it.monthlyFee }
         val todayStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+        val leadDays = lib.reminderDaysBefore
         val sb = StringBuilder()
-        sb.append("🔔 *LIBRARY FEE DUE NOTIFICATION*\n")
+        sb.append("🔔 *LIBRARY FEE DUE & ${leadDays}-DAY REMINDER DIGEST*\n")
         sb.append("🏛️ *${lib.name}*\n")
         sb.append("📅 Date: $todayStr\n\n")
-        sb.append("Hello *${own.fullName}*, the following students have fee due dates today / pending dues:\n\n")
+        sb.append("Hello *${own.fullName}*, the following students have pending dues or fee due dates within the next *$leadDays days*:\n\n")
 
         dueStudents.forEachIndexed { index, student ->
-            sb.append("${index + 1}. *${student.fullName}* (${student.studentCode})\n")
-            sb.append("   • 💰 Due: *₹${student.dueAmount}* (Monthly: ₹${student.monthlyFee})\n")
+            val amt = if (student.dueAmount > 0) student.dueAmount else student.monthlyFee
+            val daysLeft = getStudentDaysUntilDue(student)
+            val timingLabel = when {
+                daysLeft == 0 -> "Due Today"
+                daysLeft in 1..30 -> "Due in $daysLeft day(s)"
+                daysLeft < 0 && daysLeft > -365 -> "${-daysLeft}d Overdue"
+                else -> "Pending Due"
+            }
+            sb.append("${index + 1}. *${student.fullName}* (${student.studentCode}) — *$timingLabel*\n")
+            sb.append("   • 💰 Fee Amount: *₹$amt* (Monthly: ₹${student.monthlyFee})\n")
             sb.append("   • 📅 Due Date: ${student.feeDueDate}\n")
             sb.append("   • 🪑 Seat: ${student.assignedSeatNumber.ifBlank { "Floating" }} | ${student.assignedShiftName}\n")
             sb.append("   • 📞 Contact: ${student.mobile}\n\n")
         }
 
-        sb.append("📊 *Total Pending Collection:* ₹$totalDue across ${dueStudents.size} student(s)\n")
+        sb.append("📊 *Total Upcoming / Pending Collection:* ₹$totalDue across ${dueStudents.size} student(s)\n")
         sb.append("💳 *Library UPI ID:* ${lib.upiId}\n\n")
-        sb.append("💡 _Powered by My Library Management System_")
+        sb.append("💡 _Powered by Vidyara Library Management System_")
         return sb.toString()
     }
 
     fun generateStudentWhatsAppReminderText(student: Student, lib: Library): String {
+        val libDisplayName = repository.library.value.name.ifBlank { lib.name }.trim()
+        val effectiveAmount = if (student.dueAmount > 0) student.dueAmount else student.monthlyFee
+        val daysLeft = getStudentDaysUntilDue(student)
         val sb = StringBuilder()
-        sb.append("🏛️ *${lib.name.uppercase()}*\n")
-        sb.append("📢 *FEE PAYMENT REMINDER*\n\n")
+        sb.append("🏛️ *${libDisplayName.uppercase()}*\n")
+        when {
+            daysLeft in 1..30 -> sb.append("🔔 *UPCOMING FEE REMINDER ($daysLeft DAY${if (daysLeft > 1) "S" else ""} LEFT)*\n\n")
+            daysLeft == 0 -> sb.append("🚨 *FEE DUE TODAY REMINDER*\n\n")
+            else -> sb.append("📢 *FEE PAYMENT REMINDER*\n\n")
+        }
         sb.append("Dear *${student.fullName}*,\n\n")
-        sb.append("This is a friendly reminder that your library subscription fee of *₹${student.dueAmount}* is due for payment on *${student.feeDueDate}*.\n\n")
+        when {
+            daysLeft in 1..30 -> {
+                sb.append("This is a friendly advance reminder that your monthly library fee of *₹$effectiveAmount* is due in *$daysLeft day${if (daysLeft > 1) "s" else ""}* (Due Date: *${student.feeDueDate}*). Kindly renew on time to keep your seat reserved.\n\n")
+            }
+            daysLeft == 0 -> {
+                sb.append("This is a gentle reminder that your library fee of *₹$effectiveAmount* is *due today (${student.feeDueDate})*.\n\n")
+            }
+            daysLeft < 0 && daysLeft > -365 -> {
+                sb.append("This is a reminder that your library subscription fee of *₹$effectiveAmount* was due on *${student.feeDueDate}* (${-daysLeft} day${if (-daysLeft > 1) "s" else ""} overdue). Kindly clear your payment at your earliest convenience.\n\n")
+            }
+            else -> {
+                sb.append("This is a friendly reminder regarding your monthly library subscription fee of *₹$effectiveAmount* (Due Date: *${student.feeDueDate.ifBlank { "Upcoming" }}*).\n\n")
+            }
+        }
         sb.append("📌 *Student Pass Details:*\n")
         sb.append("• Student ID: *${student.studentCode}*\n")
         sb.append("• Course: ${student.course}\n")
         sb.append("• Shift: ${student.assignedShiftName}\n")
         sb.append("• Assigned Seat: ${if (student.assignedSeatNumber.isNotBlank()) "Seat " + student.assignedSeatNumber else "Floating Area"}\n")
-        sb.append("• Due Amount: *₹${student.dueAmount}*\n\n")
+        sb.append("• Due Date: *${student.feeDueDate.ifBlank { "N/A" }}*\n")
+        sb.append("• Fee Amount: *₹$effectiveAmount*\n\n")
         sb.append("💳 *Payment Options:*\n")
-        sb.append("• Pay via UPI: *${lib.upiId}*\n")
-        sb.append("• Or visit the library front desk.\n\n")
-        sb.append("Kindly share the transaction screenshot after payment to receive your digital receipt.\n\n")
+        if (lib.upiId.isNotBlank()) {
+            sb.append("• Pay via UPI: *${lib.upiId}*\n")
+        }
+        sb.append("• Or pay directly at the library front desk.\n\n")
+        sb.append("Kindly share the payment screenshot after paying to receive your digital receipt.\n\n")
         sb.append("Best regards,\n")
-        sb.append("*${lib.name} Management*\n")
-        sb.append("📞 ${lib.phone}")
+        sb.append("*$libDisplayName Management*")
+        if (lib.phone.isNotBlank()) {
+            sb.append("\n📞 ${lib.phone}")
+        }
         return sb.toString()
     }
 
     fun launchWhatsApp(context: android.content.Context, rawPhone: String, message: String) {
         try {
-            var cleanPhone = rawPhone.replace("+", "").replace(" ", "").replace("-", "").trim()
+            var cleanPhone = rawPhone.replace(Regex("[^0-9]"), "")
+            if (cleanPhone.length == 11 && cleanPhone.startsWith("0")) {
+                cleanPhone = cleanPhone.substring(1)
+            }
             if (cleanPhone.length == 10) {
                 cleanPhone = "91$cleanPhone"
             }
             val encodedMessage = java.net.URLEncoder.encode(message, "UTF-8")
             val url = if (cleanPhone.isNotBlank()) {
-                "https://api.whatsapp.com/send?phone=$cleanPhone&text=$encodedMessage"
+                "https://wa.me/$cleanPhone?text=$encodedMessage"
             } else {
-                "https://api.whatsapp.com/send?text=$encodedMessage"
+                "https://wa.me/?text=$encodedMessage"
             }
             val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
             intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1209,26 +1271,28 @@ class LibraryViewModel(
             requestUpgrade("whatsapp_fee_reminders")
             return
         }
-        val dueStudents = students.value.filter { it.dueAmount > 0 }
+        val leadDays = reminderDaysBefore.value
+        val dueStudents = students.value.filter { isStudentDueOrUpcoming(it, leadDays) }
         if (dueStudents.isEmpty()) {
-            _uiToastMessage.value = "No students have pending fee dues! 🎉"
+            _uiToastMessage.value = "No students have pending or upcoming fee dues in the next $leadDays days! 🎉"
             return
         }
         val own = ownerProfile.value
         val lib = library.value
         val msg = generateOwnerWhatsAppDueAlertText(dueStudents, lib, own)
         val targetPhone = own.whatsapp.ifBlank { own.phone }
+        val totalAmt = dueStudents.sumOf { if (it.dueAmount > 0) it.dueAmount else it.monthlyFee }
 
         repository.logWhatsAppReminder(
-            studentName = "${dueStudents.size} Due Students",
+            studentName = "${dueStudents.size} Due / Upcoming Students",
             targetPhone = targetPhone,
-            dueAmount = dueStudents.sumOf { it.dueAmount },
+            dueAmount = totalAmt,
             dueDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()),
             messageType = "OWNER_ALERT"
         )
 
         launchWhatsApp(context, targetPhone, msg)
-        _uiToastMessage.value = "Opening WhatsApp to notify owner (${own.fullName}) of ${dueStudents.size} fee dues!"
+        _uiToastMessage.value = "Opening WhatsApp to notify owner (${own.fullName}) of ${dueStudents.size} fee reminders!"
     }
 
     fun sendStudentWhatsAppReminder(context: android.content.Context, student: Student) {
@@ -1239,17 +1303,19 @@ class LibraryViewModel(
         val lib = library.value
         val msg = generateStudentWhatsAppReminderText(student, lib)
         val targetPhone = student.whatsapp.ifBlank { student.mobile }
+        val effectiveAmount = if (student.dueAmount > 0) student.dueAmount else student.monthlyFee
 
         repository.logWhatsAppReminder(
             studentName = student.fullName,
             targetPhone = targetPhone,
-            dueAmount = student.dueAmount,
+            dueAmount = effectiveAmount,
             dueDate = student.feeDueDate,
             messageType = "STUDENT_REMINDER"
         )
 
+        _remindedStudentIds.value = _remindedStudentIds.value + student.id
         launchWhatsApp(context, targetPhone, msg)
-        _uiToastMessage.value = "Opening WhatsApp fee reminder for ${student.fullName} (₹${student.dueAmount} due)"
+        _uiToastMessage.value = "Opening WhatsApp fee reminder for ${student.fullName} (₹$effectiveAmount)"
     }
 
     fun generateStudentWelcomeWhatsAppText(student: Student, lib: Library): String {

@@ -261,7 +261,10 @@ fun SettingsScreen(
 
                 SettingsItemCard(
                     title = translate("WhatsApp Fee Due Reminders", isHindi),
-                    subtitle = if (viewModel.hasFeature("whatsapp_fee_reminders")) "Active • Automated alerts to owner & students" else "Notify owner on due dates (Plan 2 & 3)",
+                    subtitle = if (viewModel.hasFeature("whatsapp_fee_reminders")) {
+                        if (library.reminderDaysBefore > 0) "Active • Reminds ${library.reminderDaysBefore} days before due date"
+                        else "Active • Due today & overdue alerts"
+                    } else "Notify owner on due dates (Plan 2 & 3)",
                     icon = Icons.Default.Chat,
                     isLocked = !viewModel.hasFeature("whatsapp_fee_reminders"),
                     onClick = {

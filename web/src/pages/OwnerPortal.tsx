@@ -1,6 +1,29 @@
 import React, { useState, useEffect } from 'react';
-import { BookOpen, Users, LayoutGrid, QrCode, CreditCard, Settings, CheckCircle, RefreshCw, Plus, ArrowLeft, LogOut, Phone, Mail, Trash2, Send, MessageSquare, Check, X, Copy, ExternalLink, UserCheck, AlertCircle, Printer, Edit2 } from 'lucide-react';
+import { BookOpen, Users, LayoutGrid, QrCode, CreditCard, Settings, CheckCircle, RefreshCw, Plus, ArrowLeft, LogOut, Phone, Mail, Trash2, Send, MessageSquare, Check, X, Copy, ExternalLink, UserCheck, AlertCircle, Printer, Edit2, Bell } from 'lucide-react';
 import { upsertLibraryAccount } from '../services/SupabaseService';
+
+const getDefaultNextDueDate = (): string => {
+  const d = new Date();
+  d.setDate(d.getDate() + 28);
+  return d.toISOString().split('T')[0];
+};
+
+const getStudentName = (s: any) => s.fullName || s.name || 'Student';
+const getStudentPhone = (s: any) => s.whatsapp || s.mobile || s.phone || '';
+const getStudentSeat = (s: any) => s.assignedSeatNumber || s.seatNo || '';
+const getStudentShift = (s: any) => s.assignedShiftName || s.shift || 'Full Day';
+const getStudentFee = (s: any) => (s.dueAmount && s.dueAmount > 0) ? s.dueAmount : (s.monthlyFee ?? s.feeAmount ?? 1000);
+const getStudentMonthlyFee = (s: any) => s.monthlyFee ?? s.feeAmount ?? 1000;
+const getStudentDueDate = (s: any) => s.feeDueDate || s.nextDueDate || '';
+
+const getDaysUntilDue = (dueDateStr: string): number => {
+  if (!dueDateStr) return 999;
+  const parsed = new Date(dueDateStr + 'T00:00:00');
+  if (isNaN(parsed.getTime())) return 999;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((parsed.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+};
 
 interface OwnerPortalProps {
   accountData: any;
@@ -17,6 +40,8 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
   // Modals & UI Controls
   const [showAddStudentModal, setShowAddStudentModal] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
+  const [studentFilter, setStudentFilter] = useState<'all' | 'reminders' | 'paid'>('all');
+  const [remindedIds, setRemindedIds] = useState<Record<string, boolean>>({});
 
   // Add Student Form State
   const [newStudentName, setNewStudentName] = useState('');
@@ -24,6 +49,7 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
   const [newStudentSeat, setNewStudentSeat] = useState('1');
   const [newStudentShift, setNewStudentShift] = useState('Full Day');
   const [newStudentFee, setNewStudentFee] = useState('1000');
+  const [newStudentDueDate, setNewStudentDueDate] = useState(getDefaultNextDueDate());
 
   // Edit Student Form State
   const [editingStudent, setEditingStudent] = useState<any>(null);
@@ -32,6 +58,7 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
   const [editStudentSeat, setEditStudentSeat] = useState('');
   const [editStudentShift, setEditStudentShift] = useState('Full Day');
   const [editStudentFee, setEditStudentFee] = useState('1000');
+  const [editStudentDueDate, setEditStudentDueDate] = useState('');
 
   // Approval Modal State
   const [selectedRequest, setSelectedRequest] = useState<any>(null);
@@ -65,15 +92,26 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
     if (!newStudentName.trim() || !newStudentPhone.trim()) return;
 
     const seatNum = parseInt(newStudentSeat) || (account.students?.length || 0) + 1;
+    const feeVal = parseInt(newStudentFee) || 1000;
+    const dueStr = newStudentDueDate || getDefaultNextDueDate();
     const newStudentObj = {
       id: 'std_' + Date.now(),
       name: newStudentName.trim(),
+      fullName: newStudentName.trim(),
       phone: newStudentPhone.trim(),
+      mobile: newStudentPhone.trim(),
+      whatsapp: newStudentPhone.trim(),
       seatNo: seatNum,
+      assignedSeatNumber: String(seatNum),
       shift: newStudentShift,
-      feeAmount: parseInt(newStudentFee) || 1000,
+      assignedShiftName: newStudentShift,
+      feeAmount: feeVal,
+      monthlyFee: feeVal,
+      dueAmount: 0,
       dueStatus: 'PAID',
-      joinDate: new Date().toISOString().split('T')[0]
+      joinDate: new Date().toISOString().split('T')[0],
+      joiningDate: new Date().toISOString().split('T')[0],
+      feeDueDate: dueStr
     };
 
     const updatedStudents = [...(account.students || []), newStudentObj];
@@ -88,6 +126,7 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
     setShowAddStudentModal(false);
     setNewStudentName('');
     setNewStudentPhone('');
+    setNewStudentDueDate(getDefaultNextDueDate());
     await upsertLibraryAccount(accTargetId, updatedAccount);
   };
 
@@ -97,18 +136,28 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
 
     const seatNum = parseInt(approvalSeat) || (account.students?.length || 0) + 1;
     const feeNum = parseInt(approvalFee) || 1000;
+    const dueStr = getDefaultNextDueDate();
 
     const newStudentObj = {
       id: 'std_' + Date.now(),
       name: selectedRequest.studentName,
+      fullName: selectedRequest.studentName,
       phone: selectedRequest.mobile,
+      mobile: selectedRequest.mobile,
+      whatsapp: selectedRequest.mobile,
       email: selectedRequest.email || '',
       course: selectedRequest.course || '',
       seatNo: seatNum,
+      assignedSeatNumber: String(seatNum),
       shift: selectedRequest.requestedShift || 'Full Day',
+      assignedShiftName: selectedRequest.requestedShift || 'Full Day',
       feeAmount: feeNum,
-      dueStatus: 'PAID',
-      joinDate: new Date().toISOString().split('T')[0]
+      monthlyFee: feeNum,
+      dueAmount: feeNum,
+      dueStatus: 'DUE',
+      joinDate: new Date().toISOString().split('T')[0],
+      joiningDate: new Date().toISOString().split('T')[0],
+      feeDueDate: dueStr
     };
 
     const updatedRequests = (account.registrationRequests || []).map((req: any) =>
@@ -161,26 +210,35 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
 
   const handleStartEditStudent = (student: any) => {
     setEditingStudent(student);
-    setEditStudentName(student.name || '');
-    setEditStudentPhone(student.phone || '');
-    setEditStudentSeat(student.seatNo?.toString() || '');
-    setEditStudentShift(student.shift || 'Full Day');
-    setEditStudentFee(student.feeAmount?.toString() || '1000');
+    setEditStudentName(getStudentName(student));
+    setEditStudentPhone(getStudentPhone(student));
+    setEditStudentSeat(getStudentSeat(student)?.toString() || '');
+    setEditStudentShift(getStudentShift(student));
+    setEditStudentFee(getStudentMonthlyFee(student)?.toString() || '1000');
+    setEditStudentDueDate(getStudentDueDate(student) || getDefaultNextDueDate());
   };
 
   const handleSaveEditStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingStudent || !editStudentName.trim() || !editStudentPhone.trim()) return;
 
+    const feeVal = parseInt(editStudentFee) || getStudentMonthlyFee(editingStudent);
     const updatedStudents = (account.students || []).map((s: any) => {
       if (s.id === editingStudent.id) {
         return {
           ...s,
           name: editStudentName.trim(),
+          fullName: editStudentName.trim(),
           phone: editStudentPhone.trim(),
+          mobile: editStudentPhone.trim(),
+          whatsapp: editStudentPhone.trim(),
           seatNo: parseInt(editStudentSeat) || s.seatNo,
+          assignedSeatNumber: editStudentSeat.trim() || s.assignedSeatNumber || String(s.seatNo || ''),
           shift: editStudentShift,
-          feeAmount: parseInt(editStudentFee) || s.feeAmount
+          assignedShiftName: editStudentShift,
+          feeAmount: feeVal,
+          monthlyFee: feeVal,
+          feeDueDate: editStudentDueDate || s.feeDueDate
         };
       }
       return s;
@@ -196,13 +254,59 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
     await upsertLibraryAccount(accTargetId, updatedAccount);
   };
 
-  const openWhatsAppReminder = (student: any) => {
-    const libName = (account.library?.name || 'VIDYARA LIBRARY').toUpperCase();
-    const message = `🏛️ *${libName}*\n📢 *FEE PAYMENT REMINDER*\n\nDear ${student.name},\nThis is a friendly reminder that your monthly library fee payment of ₹${student.feeAmount} is due. Please clear your dues at your earliest convenience.\n\nThank you!\n*${account.library?.name} Management*`;
-    const encoded = encodeURIComponent(message);
-    window.open(`https://wa.me/91${student.phone.replace(/\D/g, '')}?text=${encoded}`, '_blank');
+  const reminderDaysBefore: number = account.library?.reminderDaysBefore ?? 7;
+
+  const handleChangeReminderDays = async (days: number) => {
+    const updatedAccount = {
+      ...account,
+      library: {
+        ...(account.library || {}),
+        reminderDaysBefore: days
+      }
+    };
+    setAccount(updatedAccount);
+    await upsertLibraryAccount(accTargetId, updatedAccount);
   };
 
+  const isStudentReminderCandidate = (student: any, leadDays: number = reminderDaysBefore) => {
+    const daysLeft = getDaysUntilDue(getStudentDueDate(student));
+    return (student.dueAmount && student.dueAmount > 0) || daysLeft <= leadDays;
+  };
+
+  const openWhatsAppReminder = (student: any) => {
+    const libDisplayName = (account.library?.name || 'VIDYARA LIBRARY').trim();
+    const sName = getStudentName(student);
+    const sFee = getStudentFee(student);
+    const dueStr = getStudentDueDate(student);
+    const daysLeft = getDaysUntilDue(dueStr);
+    const seatLabel = getStudentSeat(student) ? `Seat ${getStudentSeat(student)}` : 'Floating';
+    const shiftLabel = getStudentShift(student);
+
+    let headline = '📢 *FEE PAYMENT REMINDER*';
+    let bodyLine = `This is a friendly reminder that your monthly library fee of *₹${sFee}* is due${dueStr ? ` on *${dueStr}*` : ''}. Kindly renew on time.`;
+    if (daysLeft >= 1 && daysLeft <= 30) {
+      headline = `🔔 *UPCOMING FEE REMINDER (${daysLeft} DAY${daysLeft > 1 ? 'S' : ''} LEFT)*`;
+      bodyLine = `This is a friendly advance reminder that your monthly library fee of *₹${sFee}* is due in *${daysLeft} day${daysLeft > 1 ? 's' : ''}* (Due Date: *${dueStr}*). Kindly renew on time to keep your seat reserved.`;
+    } else if (daysLeft === 0) {
+      headline = '🚨 *FEE DUE TODAY REMINDER*';
+      bodyLine = `This is a gentle reminder that your monthly library fee of *₹${sFee}* is *due today (${dueStr})*.`;
+    } else if (daysLeft < 0 && daysLeft > -365) {
+      headline = '📢 *OVERDUE FEE REMINDER*';
+      bodyLine = `This is a reminder that your library fee of *₹${sFee}* was due on *${dueStr}* (${Math.abs(daysLeft)} day${Math.abs(daysLeft) > 1 ? 's' : ''} overdue). Kindly clear your dues at your earliest convenience.`;
+    }
+
+    const upiLine = account.library?.upiId ? `\n💳 *Pay via UPI:* ${account.library.upiId}` : '';
+    const message = `🏛️ *${libDisplayName.toUpperCase()}*\n${headline}\n\nDear *${sName}*,\n\n${bodyLine}\n\n📌 *Details:*\n• Shift: ${shiftLabel}\n• Seat: ${seatLabel}\n• Fee Amount: *₹${sFee}*${upiLine}\n\nThank you!\n*${libDisplayName} Management*`;
+
+    let digits = getStudentPhone(student).replace(/\D/g, '');
+    if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+    const targetPhone = digits.length === 10 ? `91${digits}` : digits;
+
+    setRemindedIds((prev) => ({ ...prev, [student.id]: true }));
+    window.open(`https://wa.me/${targetPhone}?text=${encodeURIComponent(message)}`, '_blank');
+  };
+
+  const reminderCandidates = (account.students || []).filter((s: any) => isStudentReminderCandidate(s, reminderDaysBefore));
   const pendingRequests = (account.registrationRequests || []).filter((req: any) => req.status === 'pending');
 
   return (
@@ -369,11 +473,76 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
                   </h4>
                 </div>
                 <div style={{ backgroundColor: '#FFFFFF', padding: '24px', borderRadius: '16px', border: '1px solid #E2E8F0', boxShadow: '0 2px 8px rgba(0,0,0,0.02)' }}>
+                  <p style={{ fontSize: '13px', color: '#64748B', fontWeight: 700 }}>Fee Reminders ({reminderDaysBefore}d Window)</p>
+                  <h4 style={{ fontSize: '32px', fontWeight: 900, color: reminderCandidates.length > 0 ? '#D97706' : '#10B981', marginTop: '8px' }}>
+                    {reminderCandidates.length}
+                  </h4>
+                </div>
+                <div style={{ backgroundColor: '#FFFFFF', padding: '24px', borderRadius: '16px', border: '1px solid #E2E8F0', boxShadow: '0 2px 8px rgba(0,0,0,0.02)' }}>
                   <p style={{ fontSize: '13px', color: '#64748B', fontWeight: 700 }}>Seat Occupancy</p>
                   <h4 style={{ fontSize: '32px', fontWeight: 900, color: '#059669', marginTop: '8px' }}>
                     {account.occupiedSeatsCount || 0} / {account.library?.totalSeats || 60}
                   </h4>
                 </div>
+              </div>
+
+              {/* Fee Reminders Card (7 Days Before Due Date) */}
+              <div style={{ backgroundColor: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: '16px', padding: '24px', marginBottom: '24px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
+                  <div>
+                    <h4 style={{ fontSize: '18px', fontWeight: 800, color: '#065F46', display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
+                      <Bell size={20} /> Upcoming Fee Reminders ({reminderCandidates.length})
+                    </h4>
+                    <p style={{ fontSize: '12px', color: '#047857', margin: '4px 0 0 0' }}>
+                      Click Remind to send an instant WhatsApp fee reminder to the student.
+                    </p>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <label style={{ fontSize: '12px', fontWeight: 700, color: '#065F46' }}>Remind Before:</label>
+                    <select
+                      value={reminderDaysBefore}
+                      onChange={(e) => handleChangeReminderDays(parseInt(e.target.value))}
+                      style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #10B981', backgroundColor: '#FFFFFF', fontWeight: 700, fontSize: '12px', color: '#065F46' }}
+                    >
+                      <option value={7}>7 Days Before (Default)</option>
+                      <option value={5}>5 Days Before</option>
+                      <option value={3}>3 Days Before</option>
+                      <option value={0}>Due Today / Overdue</option>
+                    </select>
+                  </div>
+                </div>
+
+                {reminderCandidates.length === 0 ? (
+                  <p style={{ fontSize: '13px', color: '#047857', margin: 0, fontWeight: 600 }}>
+                    ✅ No students have fees due within the next {reminderDaysBefore} days.
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {reminderCandidates.map((student: any) => {
+                      const dueStr = getStudentDueDate(student);
+                      const daysLeft = getDaysUntilDue(dueStr);
+                      const badge = daysLeft === 0 ? 'Due Today' : (daysLeft > 0 && daysLeft < 900 ? `Due in ${daysLeft}d` : (daysLeft < 0 ? `${Math.abs(daysLeft)}d Overdue` : 'Pending Due'));
+                      return (
+                        <div key={student.id} style={{ backgroundColor: '#FFFFFF', padding: '14px 16px', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid #D1FAE5' }}>
+                          <div>
+                            <p style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A', margin: '0 0 4px 0' }}>
+                              {getStudentName(student)} <span style={{ fontSize: '11px', color: daysLeft <= 0 ? '#DC2626' : '#D97706', marginLeft: '6px' }}>({badge})</span>
+                            </p>
+                            <p style={{ fontSize: '12px', color: '#64748B', margin: 0 }}>
+                              📞 {getStudentPhone(student)} • Seat {getStudentSeat(student) || 'N/A'} • {getStudentShift(student)} • Due: {dueStr || 'N/A'} • <strong>₹{getStudentFee(student)}</strong>
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => openWhatsAppReminder(student)}
+                            style={{ padding: '8px 14px', backgroundColor: '#128C7E', color: '#FFFFFF', borderRadius: '8px', border: 'none', fontWeight: 800, fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
+                          >
+                            <MessageSquare size={14} /> {remindedIds[student.id] ? 'Reminded ✓' : 'Remind'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Pending Approvals Card on Dashboard */}
@@ -515,30 +684,76 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
           {/* STUDENTS DIRECTORY */}
           {activeTab === 'students' && (
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-                <h3 style={{ fontSize: '24px', fontWeight: 900 }}>Students Directory ({account.students?.length || 0})</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+                <h3 style={{ fontSize: '24px', fontWeight: 900, margin: 0 }}>Students Directory ({account.students?.length || 0})</h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <select
+                    value={reminderDaysBefore}
+                    onChange={(e) => handleChangeReminderDays(parseInt(e.target.value))}
+                    style={{ padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontWeight: 700, fontSize: '13px', color: '#0F172A' }}
+                  >
+                    <option value={7}>Remind 7 Days Before ★</option>
+                    <option value={5}>Remind 5 Days Before</option>
+                    <option value={3}>Remind 3 Days Before</option>
+                    <option value={0}>Due Today / Overdue</option>
+                  </select>
+                  <button
+                    onClick={() => setShowAddStudentModal(true)}
+                    style={{
+                      padding: '12px 20px',
+                      backgroundColor: '#6750A4',
+                      color: '#FFFFFF',
+                      borderRadius: '12px',
+                      border: 'none',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      boxShadow: '0 4px 12px rgba(103,80,164,0.3)'
+                    }}
+                  >
+                    <Plus size={18} /> Register Student
+                  </button>
+                </div>
+              </div>
+
+              {/* Filter Tabs */}
+              <div style={{ display: 'flex', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' }}>
                 <button
-                  onClick={() => setShowAddStudentModal(true)}
+                  onClick={() => setStudentFilter('all')}
                   style={{
-                    padding: '12px 20px',
-                    backgroundColor: '#6750A4',
-                    color: '#FFFFFF',
-                    borderRadius: '12px',
-                    border: 'none',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    boxShadow: '0 4px 12px rgba(103,80,164,0.3)'
+                    padding: '8px 14px',
+                    borderRadius: '20px',
+                    border: '1px solid #CBD5E1',
+                    backgroundColor: studentFilter === 'all' ? '#6750A4' : '#FFFFFF',
+                    color: studentFilter === 'all' ? '#FFFFFF' : '#334155',
+                    fontWeight: 700,
+                    fontSize: '12px',
+                    cursor: 'pointer'
                   }}
                 >
-                  <Plus size={18} /> Register Student
+                  All ({account.students?.length || 0})
+                </button>
+                <button
+                  onClick={() => setStudentFilter('reminders')}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: '20px',
+                    border: '1px solid #10B981',
+                    backgroundColor: studentFilter === 'reminders' ? '#128C7E' : '#ECFDF5',
+                    color: studentFilter === 'reminders' ? '#FFFFFF' : '#065F46',
+                    fontWeight: 700,
+                    fontSize: '12px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Due in {reminderDaysBefore} Days / Overdue ({reminderCandidates.length})
                 </button>
               </div>
 
               {/* Students Table */}
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #E2E8F0', overflow: 'hidden' }}>
+              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #E2E8F0', overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '14px' }}>
                   <thead>
                     <tr style={{ backgroundColor: '#F8FAFC', borderBottom: '1px solid #E2E8F0', color: '#64748B', fontWeight: 700 }}>
@@ -546,44 +761,67 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
                       <th style={{ padding: '16px 20px' }}>Student Name</th>
                       <th style={{ padding: '16px 20px' }}>Phone</th>
                       <th style={{ padding: '16px 20px' }}>Shift</th>
+                      <th style={{ padding: '16px 20px' }}>Due Date</th>
                       <th style={{ padding: '16px 20px' }}>Monthly Fee</th>
                       <th style={{ padding: '16px 20px' }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(account.students || []).map((student: any) => (
-                      <tr key={student.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
-                        <td style={{ padding: '16px 20px', fontWeight: 800, color: '#6750A4' }}>Seat {student.seatNo}</td>
-                        <td style={{ padding: '16px 20px', fontWeight: 700, color: '#0F172A' }}>{student.name}</td>
-                        <td style={{ padding: '16px 20px', color: '#475569' }}>{student.phone}</td>
-                        <td style={{ padding: '16px 20px' }}>
-                          <span style={{ backgroundColor: '#F1F5F9', color: '#334155', padding: '4px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 700 }}>
-                            {student.shift}
-                          </span>
-                        </td>
-                        <td style={{ padding: '16px 20px', fontWeight: 800, color: '#059669' }}>₹{student.feeAmount}</td>
-                        <td style={{ padding: '16px 20px', display: 'flex', gap: '8px' }}>
-                          <button
-                            onClick={() => handleStartEditStudent(student)}
-                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', color: '#0F172A', fontWeight: 700, fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                          >
-                            <Edit2 size={14} /> Edit
-                          </button>
-                          <button
-                            onClick={() => openWhatsAppReminder(student)}
-                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #25D366', backgroundColor: '#DCFCE7', color: '#166534', fontWeight: 700, fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                          >
-                            <MessageSquare size={14} /> Remind
-                          </button>
-                          <button
-                            onClick={() => handleDeleteStudent(student.id)}
-                            style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', backgroundColor: '#FEE2E2', color: '#991B1B', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {(account.students || [])
+                      .filter((s: any) => studentFilter === 'reminders' ? isStudentReminderCandidate(s, reminderDaysBefore) : true)
+                      .map((student: any) => {
+                        const dueStr = getStudentDueDate(student);
+                        const daysLeft = getDaysUntilDue(dueStr);
+                        const statusPill = daysLeft === 0
+                          ? { text: 'Due Today', bg: '#FEE2E2', fg: '#991B1B' }
+                          : (daysLeft > 0 && daysLeft <= reminderDaysBefore)
+                            ? { text: `Due in ${daysLeft}d`, bg: '#FEF3C7', fg: '#92400E' }
+                            : (daysLeft < 0)
+                              ? { text: `${Math.abs(daysLeft)}d Overdue`, bg: '#FEE2E2', fg: '#991B1B' }
+                              : { text: dueStr || 'Active', bg: '#ECFDF5', fg: '#065F46' };
+
+                        return (
+                          <tr key={student.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                            <td style={{ padding: '16px 20px', fontWeight: 800, color: '#6750A4' }}>Seat {getStudentSeat(student) || 'N/A'}</td>
+                            <td style={{ padding: '16px 20px', fontWeight: 700, color: '#0F172A' }}>{getStudentName(student)}</td>
+                            <td style={{ padding: '16px 20px', color: '#475569' }}>{getStudentPhone(student)}</td>
+                            <td style={{ padding: '16px 20px' }}>
+                              <span style={{ backgroundColor: '#F1F5F9', color: '#334155', padding: '4px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 700 }}>
+                                {getStudentShift(student)}
+                              </span>
+                            </td>
+                            <td style={{ padding: '16px 20px' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                <span style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>{dueStr || 'Not set'}</span>
+                                <span style={{ backgroundColor: statusPill.bg, color: statusPill.fg, padding: '2px 8px', borderRadius: '10px', fontSize: '10px', fontWeight: 800, width: 'fit-content' }}>
+                                  {statusPill.text}
+                                </span>
+                              </div>
+                            </td>
+                            <td style={{ padding: '16px 20px', fontWeight: 800, color: '#059669' }}>₹{getStudentFee(student)}</td>
+                            <td style={{ padding: '16px 20px', display: 'flex', gap: '8px' }}>
+                              <button
+                                onClick={() => handleStartEditStudent(student)}
+                                style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', color: '#0F172A', fontWeight: 700, fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                              >
+                                <Edit2 size={14} /> Edit
+                              </button>
+                              <button
+                                onClick={() => openWhatsAppReminder(student)}
+                                style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #128C7E', backgroundColor: '#128C7E', color: '#FFFFFF', fontWeight: 700, fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                              >
+                                <MessageSquare size={14} /> {remindedIds[student.id] ? 'Reminded ✓' : 'Remind'}
+                              </button>
+                              <button
+                                onClick={() => handleDeleteStudent(student.id)}
+                                style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', backgroundColor: '#FEE2E2', color: '#991B1B', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                   </tbody>
                 </table>
               </div>
@@ -804,8 +1042,19 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
                   <select value={newStudentShift} onChange={(e) => setNewStudentShift(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}>
                     <option>Full Day</option>
                     <option>Morning</option>
+                    <option>Afternoon</option>
                     <option>Evening</option>
                   </select>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Monthly Fee (₹)</label>
+                  <input type="number" value={newStudentFee} onChange={(e) => setNewStudentFee(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Next Fee Due Date</label>
+                  <input type="date" value={newStudentDueDate} onChange={(e) => setNewStudentDueDate(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
                 </div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
@@ -876,14 +1125,25 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({ accountData, onLogout,
                   </select>
                 </div>
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Monthly Fee (₹)</label>
-                <input
-                  type="number"
-                  value={editStudentFee}
-                  onChange={(e) => setEditStudentFee(e.target.value)}
-                  style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Monthly Fee (₹)</label>
+                  <input
+                    type="number"
+                    value={editStudentFee}
+                    onChange={(e) => setEditStudentFee(e.target.value)}
+                    style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Next Fee Due Date</label>
+                  <input
+                    type="date"
+                    value={editStudentDueDate}
+                    onChange={(e) => setEditStudentDueDate(e.target.value)}
+                    style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}
+                  />
+                </div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
                 <button

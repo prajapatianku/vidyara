@@ -60,12 +60,14 @@ fun StudentsScreen(
     val selectedStudent by viewModel.selectedStudentForDetail.collectAsState()
     val showAddDialog by viewModel.showAddStudentDialog.collectAsState()
     val isHindi by viewModel.isHindi.collectAsState()
+    val reminderDaysBefore by viewModel.reminderDaysBefore.collectAsState()
+    val remindedStudentIds by viewModel.remindedStudentIds.collectAsState()
 
     var showRegistrationQrModal by remember { mutableStateOf(false) }
     var selectedApprovalRequest by remember { mutableStateOf<com.example.data.model.RegistrationRequest?>(null) }
 
     val shiftOptions = listOf("All", "Morning", "Afternoon", "Evening", "Full Day")
-    val statusOptions = listOf("All", "Expiring in 3 Days", "Active", "Has Due", "Expired")
+    val statusOptions = listOf("All", "Due in 7 Days", "Has Due", "Active", "Expired")
 
     Scaffold(
         floatingActionButton = {
@@ -218,32 +220,32 @@ fun StudentsScreen(
                         }
                     }
 
-                    val dueCount = remember(allStudents) { allStudents.count { it.dueAmount > 0 } }
-                    if (dueCount > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color(0xFFE8F8EE),
-                            border = BorderStroke(1.dp, Color(0xFF25D366).copy(alpha = 0.5f)),
-                            modifier = Modifier.clickable { viewModel.showWhatsAppReminderDialog(true) }
+                    val reminderCount = remember(allStudents, reminderDaysBefore) {
+                        allStudents.count { viewModel.isStudentDueOrUpcoming(it, reminderDaysBefore) }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (reminderCount > 0) Color(0xFFE8F8EE) else Color(0xFFF8FAFC),
+                        border = BorderStroke(1.dp, if (reminderCount > 0) Color(0xFF25D366).copy(alpha = 0.5f) else Color(0xFFCBD5E1)),
+                        modifier = Modifier.clickable { viewModel.showWhatsAppReminderDialog(true) }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Chat,
-                                    contentDescription = null,
-                                    tint = Color(0xFF128C7E),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "$dueCount Dues",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF128C7E)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.NotificationsActive,
+                                contentDescription = null,
+                                tint = if (reminderCount > 0) Color(0xFF128C7E) else WarmTextMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (reminderCount > 0) "$reminderCount Remind (${reminderDaysBefore}d)" else "Remind (${reminderDaysBefore}d)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (reminderCount > 0) Color(0xFF128C7E) else WarmTextMuted
+                            )
                         }
                     }
                 }
@@ -330,6 +332,8 @@ fun StudentsScreen(
                     items(students) { student ->
                         StudentCard(
                             student = student,
+                            reminderDaysBefore = reminderDaysBefore,
+                            isRemindedToday = remindedStudentIds.contains(student.id),
                             onClick = { viewModel.selectStudentForDetail(student) },
                             onEdit = { viewModel.showEditStudentDialog(student) },
                             onCollectFee = { viewModel.showCollectFeeDialog(student) },
@@ -375,6 +379,8 @@ fun StudentsScreen(
 @Composable
 fun StudentCard(
     student: Student,
+    reminderDaysBefore: Int = 7,
+    isRemindedToday: Boolean = false,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onCollectFee: () -> Unit,
@@ -399,10 +405,10 @@ fun StudentCard(
             }
         }
     }
-    val isExpiringSoon = daysUntilDue in 0..3 && student.dueAmount > 0
+    val isExpiringSoon = daysUntilDue in 0..reminderDaysBefore
     val isInGracePeriod = daysUntilDue in -2..-1 && student.dueAmount > 0
     val isOverdueExpired = daysUntilDue < -2 && student.dueAmount > 0
-    val canReleaseSeat = student.assignedSeatNumber.isNotBlank() && (isExpiringSoon || isInGracePeriod || isOverdueExpired || student.status == com.example.data.model.StudentStatus.EXPIRED)
+    val canReleaseSeat = student.assignedSeatNumber.isNotBlank() && ((daysUntilDue in 0..3 && student.dueAmount > 0) || isInGracePeriod || isOverdueExpired || student.status == com.example.data.model.StudentStatus.EXPIRED)
 
     Card(
         modifier = Modifier
@@ -490,14 +496,14 @@ fun StudentCard(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = when {
-                                    daysUntilDue == 0 -> "🚨 Due Today (${student.feeDueDate})"
-                                    daysUntilDue > 0 -> "⚠️ Due in $daysUntilDue days (${student.feeDueDate})"
+                                    daysUntilDue == 0 -> "🚨 Fee Due Today (${student.feeDueDate})"
+                                    daysUntilDue > 0 -> "🔔 Fee Due in $daysUntilDue day${if (daysUntilDue > 1) "s" else ""} (${student.feeDueDate})"
                                     daysUntilDue in -2..-1 -> "⏳ Grace Period (${-daysUntilDue}d overdue)"
                                     else -> "❌ Expired (${-daysUntilDue}d overdue)"
                                 },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isInGracePeriod || isOverdueExpired) DangerRed else Color(0xFF92400E)
+                                color = if (isInGracePeriod || isOverdueExpired || daysUntilDue == 0) DangerRed else Color(0xFF92400E)
                             )
                         }
                         if (canReleaseSeat) {
@@ -577,46 +583,57 @@ fun StudentCard(
             // Action Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedButton(
                     onClick = onCall,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(vertical = 6.dp),
+                    modifier = Modifier.weight(0.85f),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(10.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5DECE))
                 ) {
-                    Icon(imageVector = Icons.Default.Phone, contentDescription = "Call", modifier = Modifier.size(16.dp), tint = WarmTextDark)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Call", fontSize = 12.sp, color = WarmTextDark, fontWeight = FontWeight.Bold)
+                    Icon(imageVector = Icons.Default.Phone, contentDescription = "Call", modifier = Modifier.size(15.dp), tint = WarmTextDark)
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Call", fontSize = 11.sp, color = WarmTextDark, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
 
-                if (student.dueAmount > 0) {
-                    Button(
-                        onClick = onWhatsAppReminder,
-                        modifier = Modifier.weight(1.3f),
-                        contentPadding = PaddingValues(vertical = 6.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF128C7E))
-                    ) {
-                        Icon(imageVector = Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("WhatsApp", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
+                val isUrgentReminder = student.dueAmount > 0 || isExpiringSoon || isInGracePeriod || isOverdueExpired
+                Button(
+                    onClick = onWhatsAppReminder,
+                    modifier = Modifier.weight(1.1f),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isUrgentReminder) Color(0xFF128C7E) else Color(0xFFE8F8EE),
+                        contentColor = if (isUrgentReminder) Color.White else Color(0xFF128C7E)
+                    )
+                ) {
+                    Icon(
+                        imageVector = if (isRemindedToday) Icons.Default.CheckCircle else Icons.Default.NotificationsActive,
+                        contentDescription = "Remind",
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = if (isRemindedToday) "Reminded" else "Remind",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
                 }
 
                 Button(
                     onClick = onCollectFee,
-                    modifier = Modifier.weight(if (student.dueAmount > 0) 1.2f else 1.3f),
-                    contentPadding = PaddingValues(vertical = 6.dp),
+                    modifier = Modifier.weight(1.2f),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (student.dueAmount > 0) OrangePrimary else Color(0xFF16A34A)
                     )
                 ) {
-                    Icon(imageVector = Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (student.dueAmount > 0) "Collect Due" else "Collect Fee", fontSize = 12.sp)
+                    Icon(imageVector = Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(if (student.dueAmount > 0) "Collect Due" else "Collect Fee", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
@@ -1247,69 +1264,75 @@ fun StudentDetailDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // WhatsApp Fee Due Alert & Action
-                if (student.dueAmount > 0) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F8EE)),
-                        border = BorderStroke(1.dp, Color(0xFF25D366).copy(alpha = 0.5f))
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Chat,
-                                        contentDescription = "WhatsApp",
-                                        tint = Color(0xFF128C7E),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Fee Due Reminder (${student.feeDueDate})",
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF128C7E)
-                                    )
-                                }
-                                Text(
-                                    text = "Due: ₹${student.dueAmount}",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 12.sp,
-                                    color = DangerRed
+                // WhatsApp Fee Due / Advance Reminder Alert & Action (Always Available)
+                val daysLeftDetail = remember(student.feeDueDate) { viewModel.getStudentDaysUntilDue(student) }
+                val effectiveDueAmt = if (student.dueAmount > 0) student.dueAmount else student.monthlyFee
+                val reminderSubtitle = when {
+                    student.dueAmount > 0 && daysLeftDetail < 0 -> "Overdue by ${-daysLeftDetail}d (${student.feeDueDate})"
+                    daysLeftDetail == 0 -> "Fee Due Today (${student.feeDueDate})"
+                    daysLeftDetail in 1..30 -> "Due in $daysLeftDetail day${if (daysLeftDetail > 1) "s" else ""} (${student.feeDueDate})"
+                    else -> "Next Due: ${student.feeDueDate.ifBlank { "Monthly" }}"
+                }
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F8EE)),
+                    border = BorderStroke(1.dp, Color(0xFF25D366).copy(alpha = 0.5f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = Icons.Default.NotificationsActive,
+                                    contentDescription = "Remind",
+                                    tint = Color(0xFF128C7E),
+                                    modifier = Modifier.size(18.dp)
                                 )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(
-                                onClick = {
-                                    if (!isWhatsAppUnlocked) {
-                                        onDismiss()
-                                        viewModel.requestUpgrade("whatsapp_fee_reminders")
-                                    } else {
-                                        viewModel.sendStudentWhatsAppReminder(context, student)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(vertical = 4.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF128C7E))
-                            ) {
-                                Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isWhatsAppUnlocked) "Send Fee Due Alert on WhatsApp" else "Unlock WhatsApp Alerts (2nd/3rd Plan)",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                    text = reminderSubtitle,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF128C7E)
                                 )
                             }
+                            Text(
+                                text = "₹$effectiveDueAmt",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = if (student.dueAmount > 0 || daysLeftDetail <= 7) DangerRed else Color(0xFF128C7E)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                if (!isWhatsAppUnlocked) {
+                                    onDismiss()
+                                    viewModel.requestUpgrade("whatsapp_fee_reminders")
+                                } else {
+                                    viewModel.sendStudentWhatsAppReminder(context, student)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF128C7E))
+                        ) {
+                            Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isWhatsAppUnlocked) "Remind Student on WhatsApp" else "Unlock WhatsApp Alerts (2nd/3rd Plan)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
                 }
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // Action Buttons
                 Row(

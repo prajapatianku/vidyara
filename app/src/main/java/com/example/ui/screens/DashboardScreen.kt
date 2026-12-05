@@ -72,7 +72,12 @@ fun DashboardScreen(
     var showNotificationCenter by remember { mutableStateOf(false) }
     var showRegistrationQrModal by remember { mutableStateOf(false) }
     var selectedApprovalRequest by remember { mutableStateOf<com.example.data.model.RegistrationRequest?>(null) }
-    val pendingDuesStudents = remember(students) { students.filter { it.dueAmount > 0 } }
+    val reminderDaysBefore by viewModel.reminderDaysBefore.collectAsState()
+    val remindedStudentIds by viewModel.remindedStudentIds.collectAsState()
+    val pendingDuesStudents = remember(students, reminderDaysBefore) {
+        students.filter { viewModel.isStudentDueOrUpcoming(it, reminderDaysBefore) }
+            .sortedBy { viewModel.getStudentDaysUntilDue(it) }
+    }
     val pendingRegistrationRequests = remember(requests) { requests.filter { it.status == "pending" } }
     val unreadNotificationsCount = (if (activeBroadcast != null) 1 else 0) +
             pendingDuesStudents.size +
@@ -624,7 +629,7 @@ fun DashboardScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         QuickActionCard(
                             title = "Students",
@@ -641,12 +646,83 @@ fun DashboardScreen(
                             modifier = Modifier.weight(1f)
                         )
                         QuickActionCard(
-                            title = "Register QR",
+                            title = "Remind",
+                            icon = Icons.Default.NotificationsActive,
+                            color = Color(0xFF128C7E),
+                            onClick = { viewModel.showWhatsAppReminderDialog(true) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickActionCard(
+                            title = "QR Form",
                             icon = Icons.Default.QrCode,
                             color = PrimaryViolet,
                             onClick = { showRegistrationQrModal = true },
                             modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    // 7-Day Fee Reminders Banner Card (if students have pending or upcoming dues within reminderDaysBefore days)
+                    if (pendingDuesStudents.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.showWhatsAppReminderDialog(true) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F8EE)),
+                            border = BorderStroke(1.dp, Color(0xFF25D366).copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF128C7E)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.NotificationsActive,
+                                            contentDescription = null,
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = "${pendingDuesStudents.size} Fee Reminder${if (pendingDuesStudents.size > 1) "s" else ""} (${reminderDaysBefore}d Window)",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF065F46)
+                                        )
+                                        Text(
+                                            text = "Includes dues & upcoming renewals (${reminderDaysBefore} days before)",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF047857)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = Color(0xFF128C7E),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Remind >",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -918,24 +994,51 @@ fun DashboardScreen(
                                 }
                             }
 
-                            // Section 2: Student Fee Due Reminders
+                            // Section 2: Student Fee Due & 7-Day Advance Reminders
                             if (pendingDuesStudents.isNotEmpty()) {
                                 item {
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "💰 Student Fee Due Reminders (${pendingDuesStudents.size})",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0F172A)
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "💰 Fee Reminders (${pendingDuesStudents.size})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF0F172A)
+                                        )
+                                        Text(
+                                            text = "${reminderDaysBefore}-Day Option",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF128C7E),
+                                            modifier = Modifier.clickable {
+                                                showNotificationCenter = false
+                                                viewModel.showWhatsAppReminderDialog(true)
+                                            }
+                                        )
+                                    }
                                 }
 
                                 items(pendingDuesStudents) { student ->
+                                    val daysLeft = viewModel.getStudentDaysUntilDue(student)
+                                    val effectiveFee = if (student.dueAmount > 0) student.dueAmount else student.monthlyFee
+                                    val isReminded = remindedStudentIds.contains(student.id)
+                                    val statusLabel = when {
+                                        daysLeft == 0 -> "DUE TODAY"
+                                        daysLeft in 1..30 -> "DUE IN ${daysLeft}D"
+                                        daysLeft < 0 && daysLeft > -365 -> "${-daysLeft}D OVERDUE"
+                                        else -> "PENDING DUE"
+                                    }
+                                    val statusColor = if (daysLeft <= 0 || student.dueAmount > 0) DangerRed else Color(0xFFD97706)
+
                                     Card(
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(14.dp),
                                         colors = CardDefaults.cardColors(containerColor = PureWhite),
-                                        border = BorderStroke(1.dp, Color(0xFFFEE2E2))
+                                        border = BorderStroke(1.dp, if (daysLeft <= 0) Color(0xFFFEE2E2) else Color(0xFFFDE68A))
                                     ) {
                                         Column(modifier = Modifier.padding(14.dp)) {
                                             Row(
@@ -959,23 +1062,23 @@ fun DashboardScreen(
                                                         Text(
                                                             text = "Due Date: ${student.feeDueDate}",
                                                             fontSize = 11.sp,
-                                                            color = DangerRed,
+                                                            color = statusColor,
                                                             fontWeight = FontWeight.Medium
                                                         )
                                                     }
                                                 }
                                                 Column(horizontalAlignment = Alignment.End) {
                                                     Text(
-                                                        text = "₹${student.dueAmount}",
+                                                        text = "₹$effectiveFee",
                                                         fontSize = 16.sp,
                                                         fontWeight = FontWeight.Black,
-                                                        color = DangerRed
+                                                        color = statusColor
                                                     )
                                                     Text(
-                                                        text = "PENDING DUE",
+                                                        text = statusLabel,
                                                         fontSize = 9.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = DangerRed
+                                                        color = statusColor
                                                     )
                                                 }
                                             }
@@ -1007,11 +1110,15 @@ fun DashboardScreen(
                                                     modifier = Modifier.weight(1.3f),
                                                     shape = RoundedCornerShape(8.dp),
                                                     contentPadding = PaddingValues(vertical = 4.dp),
-                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF128C7E))
                                                 ) {
-                                                    Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(12.dp))
+                                                    Icon(
+                                                        imageVector = if (isReminded) Icons.Default.CheckCircle else Icons.Default.NotificationsActive,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
                                                     Spacer(modifier = Modifier.width(4.dp))
-                                                    Text("WhatsApp Alert", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                    Text(if (isReminded) "Reminded ✓" else "Remind", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                                 }
                                             }
                                         }
